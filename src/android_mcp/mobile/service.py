@@ -6,7 +6,49 @@ from PIL import Image
 import subprocess
 import base64
 import os
+import shutil
 from typing import Optional
+
+_ADB_PATH = None
+
+def get_adb_path() -> str:
+    global _ADB_PATH
+    if _ADB_PATH:
+        return _ADB_PATH
+
+    # 1. Try PATH
+    exe = shutil.which("adb")
+    if exe:
+        _ADB_PATH = exe
+        os.environ["ADBUTILS_ADB_PATH"] = exe
+        return exe
+
+    # 2. Try common Android SDK locations
+    home = os.path.expanduser("~")
+    candidates = [
+        # macOS
+        os.path.join(home, "Library/Android/sdk/platform-tools/adb"),
+        # Linux
+        os.path.join(home, "Android/Sdk/platform-tools/adb"),
+        # Windows
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android/Sdk/platform-tools/adb.exe"),
+    ]
+
+    # 3. Try environment variables
+    for env_var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"]:
+        val = os.getenv(env_var)
+        if val:
+            candidates.append(os.path.join(val, "platform-tools", "adb" if os.name != 'nt' else 'adb.exe'))
+
+    for c in candidates:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            _ADB_PATH = c
+            # Set this for adbutils/uiautomator2 to pick up
+            os.environ["ADBUTILS_ADB_PATH"] = c
+            return c
+
+    _ADB_PATH = "adb"  # Fallback
+    return "adb"
 
 class Mobile:
     def __init__(self):
@@ -14,9 +56,10 @@ class Mobile:
 
     @staticmethod
     def list_devices():
+        adb = get_adb_path()
         try:
             result = subprocess.run(
-                ['adb', 'devices'], capture_output=True, text=True, timeout=10
+                [adb, 'devices'], capture_output=True, text=True, timeout=10
             )
             devices = []
             for line in result.stdout.strip().splitlines()[1:]:
@@ -25,18 +68,19 @@ class Mobile:
                     devices.append((parts[0], parts[1]))
             return devices
         except FileNotFoundError:
-            raise RuntimeError("adb not found. Ensure ADB is installed and on PATH.")
+            raise RuntimeError(f"adb not found at '{adb}'. Ensure ADB is installed and on PATH.")
         except subprocess.TimeoutExpired:
             raise RuntimeError("adb devices timed out.")
 
     @staticmethod
     def adb_connect(serial: str) -> None:
+        adb = get_adb_path()
         try:
             result = subprocess.run(
-                ['adb', 'connect', serial], capture_output=True, text=True, timeout=15
+                [adb, 'connect', serial], capture_output=True, text=True, timeout=15
             )
         except FileNotFoundError:
-            raise RuntimeError("adb not found. Ensure ADB is installed and on PATH.")
+            raise RuntimeError(f"adb not found at '{adb}'. Ensure ADB is installed and on PATH.")
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"adb connect {serial} timed out.")
 
